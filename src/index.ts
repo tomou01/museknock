@@ -234,15 +234,40 @@ mcp.all('/', (c) => handleMcp(c.req.raw, inbox(c.env), c.get('role')))
 app.post('/v1/line/push', checkTokenRoles, adminAuth, bodyLimit({ maxSize: 32 * 1024 }), async (c) => {
   const token = c.env.LINE_CHANNEL_ACCESS_TOKEN
   if (!token) return c.text('Configure LINE_CHANNEL_ACCESS_TOKEN first', 503)
-  const body = await c.req.json().catch(() => null) as { to?: unknown; text?: unknown } | null
+  const body = await c.req.json().catch(() => null) as { to?: unknown; text?: unknown; replyOnly?: unknown } | null
   if (!body || typeof body.to !== 'string' || typeof body.text !== 'string' || !body.text)
     return c.text('Invalid body', 400)
+  const messages = [{ type: 'text', text: body.text.slice(0, 5000) }]
+  const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }
+  // Prefer the reply API while a fresh reply token is stashed: reply messages
+  // do not count against the monthly quota. Fall back to push otherwise.
+  const replyToken = await inbox(c.env).takeLineReplyToken(body.to).catch(() => null)
+  if (replyToken) {
+    const res = await fetch('https://api.line.me/v2/bot/message/reply', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ replyToken, messages }),
+    })
+    if (res.ok) return c.text(`via=reply ${await res.text()}`)
+  }
+  if (body.replyOnly === true) return c.text('via=held no fresh reply token', 409)
   const res = await fetch('https://api.line.me/v2/bot/message/push', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-    body: JSON.stringify({ to: body.to, messages: [{ type: 'text', text: body.text.slice(0, 5000) }] }),
+    headers,
+    body: JSON.stringify({ to: body.to, messages }),
   })
-  return c.text(await res.text(), res.ok ? 200 : 502)
+  return c.text(`via=push ${await res.text()}`, res.ok ? 200 : 502)
+})
+
+app.get('/v1/line/quota', checkTokenRoles, adminAuth, async (c) => {
+  const token = c.env.LINE_CHANNEL_ACCESS_TOKEN
+  if (!token) return c.text('Configure LINE_CHANNEL_ACCESS_TOKEN first', 503)
+  const headers = { Authorization: `Bearer ${token}` }
+  const [quota, consumption] = await Promise.all([
+    fetch('https://api.line.me/v2/bot/message/quota', { headers }).then((r) => r.json()).catch(() => null),
+    fetch('https://api.line.me/v2/bot/message/quota/consumption', { headers }).then((r) => r.json()).catch(() => null),
+  ])
+  return c.json({ quota, consumption })
 })
 
 app.route('/mcp', mcp)
