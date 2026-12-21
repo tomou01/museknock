@@ -403,6 +403,27 @@ export class Inbox extends DurableObject<MuseBindings> {
     return saved.expiresAt > Date.now() ? saved.token : null
   }
 
+  // Homework quest: one clear per child per JST date. The record lives in
+  // this Durable Object's kv so the check-and-write is atomic. Streak counts
+  // consecutive JST dates ending today, for the space's celebration display.
+  claimHomeworkClear(child: string, date: string, yesterday: string) {
+    const key = `homework:${child}:${date}`
+    const existing = this.ctx.storage.kv.get<{ clearedAt: number; streak: number }>(key)
+    if (existing) return { already: true, clearedAt: existing.clearedAt, streak: existing.streak }
+    const prev = this.ctx.storage.kv.get<{ clearedAt: number; streak: number }>(
+      `homework:${child}:${yesterday}`,
+    )
+    const record = { clearedAt: Date.now(), streak: (prev?.streak ?? 0) + 1 }
+    this.ctx.storage.kv.put(key, record)
+    return { already: false, clearedAt: record.clearedAt, streak: record.streak }
+  }
+
+  // Roll back a claim when the notification could not be enqueued, so the
+  // child's retry is not blocked by a clear that nobody was told about.
+  releaseHomeworkClear(child: string, date: string) {
+    this.ctx.storage.kv.delete(`homework:${child}:${date}`)
+  }
+
   async enqueueBatch(source: string, events: Omit<HookEvent, 'source'>[]): Promise<BatchResult> {
     for (const event of events) {
       const receipt = await this.enqueue({ ...event, source })
