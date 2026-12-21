@@ -18,6 +18,7 @@ import { twilio } from './providers/twilio.ts'
 import { wecom } from './providers/wecom.ts'
 import { x } from './providers/x.ts'
 import { customWebhook, inbox, type WorkerEnv } from './webhook.ts'
+import { homeworkClear, homeworkCors } from './homework.ts'
 
 export { Inbox } from './inbox.ts'
 
@@ -269,6 +270,9 @@ app.get('/v1/line/quota', checkTokenRoles, adminAuth, async (c) => {
   ])
   return c.json({ quota, consumption })
 })
+
+app.options('/v1/homework/clear', homeworkCors)
+app.post('/v1/homework/clear', bodyLimit({ maxSize: 4 * 1024 }), homeworkClear)
 
 app.route('/mcp', mcp)
 
