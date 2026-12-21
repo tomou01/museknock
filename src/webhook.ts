@@ -15,6 +15,7 @@ export type WorkerEnv = {
     SLACK_SIGNING_SECRET?: string
     LINE_CHANNEL_SECRET?: string
     LINE_CHANNEL_ACCESS_TOKEN?: string
+    HOMEWORK_TOKEN?: string
     TWILIO_AUTH_TOKEN?: string
     TELEGRAM_WEBHOOK_SECRET?: string
     WECOM_TOKEN?: string
