@@ -230,6 +230,21 @@ mcp.use(
   }),
 )
 mcp.all('/', (c) => handleMcp(c.req.raw, inbox(c.env), c.get('role')))
+
+app.post('/v1/line/push', checkTokenRoles, adminAuth, bodyLimit({ maxSize: 32 * 1024 }), async (c) => {
+  const token = c.env.LINE_CHANNEL_ACCESS_TOKEN
+  if (!token) return c.text('Configure LINE_CHANNEL_ACCESS_TOKEN first', 503)
+  const body = await c.req.json().catch(() => null) as { to?: unknown; text?: unknown } | null
+  if (!body || typeof body.to !== 'string' || typeof body.text !== 'string' || !body.text)
+    return c.text('Invalid body', 400)
+  const res = await fetch('https://api.line.me/v2/bot/message/push', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ to: body.to, messages: [{ type: 'text', text: body.text.slice(0, 5000) }] }),
+  })
+  return c.text(await res.text(), res.ok ? 200 : 502)
+})
+
 app.route('/mcp', mcp)
 
 export default {
