@@ -388,6 +388,21 @@ export class Inbox extends DurableObject<MuseBindings> {
     this.queue.retractMessages(source, ids)
   }
 
+  // LINE reply tokens are single-use and expire about a minute after the
+  // webhook arrives. Keep the latest one per conversation so a fast reply
+  // can use the reply API (outside the monthly message quota) instead of push.
+  rememberLineReplyToken(target: string, token: string, expiresAt: number) {
+    this.ctx.storage.kv.put(`line-reply:${target}`, { token, expiresAt })
+  }
+
+  takeLineReplyToken(target: string): string | null {
+    const key = `line-reply:${target}`
+    const saved = this.ctx.storage.kv.get<{ token: string; expiresAt: number }>(key)
+    if (!saved) return null
+    this.ctx.storage.kv.delete(key)
+    return saved.expiresAt > Date.now() ? saved.token : null
+  }
+
   async enqueueBatch(source: string, events: Omit<HookEvent, 'source'>[]): Promise<BatchResult> {
     for (const event of events) {
       const receipt = await this.enqueue({ ...event, source })
