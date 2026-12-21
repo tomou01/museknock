@@ -1,7 +1,7 @@
 import { HTTPException } from 'hono/http-exception'
 import { z } from 'zod'
 import { parseJson, verifyHmac, type ProviderDelivery } from '../provider.ts'
-import type { WorkerEnv } from '../webhook.ts'
+import { inbox, type WorkerEnv } from '../webhook.ts'
 
 const webhook = z.object({
   events: z.array(
@@ -9,6 +9,7 @@ const webhook = z.object({
       webhookEventId: z.string().regex(/^[!-~]{1,128}$/),
       type: z.string().regex(/^[a-zA-Z][a-zA-Z0-9_]{0,63}$/),
       timestamp: z.number().optional(),
+      replyToken: z.string().optional(),
       source: z
         .object({
           type: z.string(),
@@ -44,11 +45,22 @@ export async function line(
 
   const parsed = webhook.safeParse(parseJson(body))
   if (!parsed.success) throw new HTTPException(400, { message: 'Invalid LINE event batch' })
+  // Stash reply tokens in the inbox Durable Object (never forwarded to Muse)
+  // so the push endpoint can answer with the quota-free reply API while the
+  // token is fresh. Best effort: a storage failure must not block delivery.
+  await Promise.allSettled(
+    parsed.data.events.flatMap((event) => {
+      const target = event.source?.groupId ?? event.source?.roomId ?? event.source?.userId
+      return event.replyToken && event.replyToken.length <= 512 && target
+        ? [inbox(env).rememberLineReplyToken(target, event.replyToken, Date.now() + 50_000)]
+        : []
+    }),
+  )
   return {
     retractedMessageIds: parsed.data.events.flatMap((event) =>
       event.type === 'unsend' && event.unsend ? [event.unsend.messageId] : [],
     ),
-    events: parsed.data.events.map(({ webhookEventId, ...event }) => ({
+    events: parsed.data.events.map(({ webhookEventId, replyToken, ...event }) => ({
       key: webhookEventId,
       messageId: event.type === 'message' ? event.message?.id : undefined,
       type: event.type.toLowerCase(),
